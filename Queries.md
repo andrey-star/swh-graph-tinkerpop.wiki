@@ -13,12 +13,12 @@ The [current API](https://docs.softwareheritage.org/devel/swh-graph/api.html) su
 ## Leaves
 Performs a graph traversal and returns the leaves of the subgraph rooted at the specified source node.
 
-### Gremlin
 ```java
-g.withSideEffect("visited", new HashSet<>())
- .V().not(__.in())
- .repeat(__.out().dedup().where(P.without("visited")).aggregate("visited"))
- .until(__.not(__.out()))
+g.withSideEffect("visited", new HashSet<>())                  // define a set of visited vertices
+ .V().not(__.in())                                            // find roots
+ .repeat(__.out().dedup()                                     // recursively branch out
+           .where(P.without("visited")).aggregate("visited")) // filter out visited, save new ones
+ .until(__.not(__.out()))                                     // stop at leaf
 ```
 
 ### Performance
@@ -30,27 +30,105 @@ g.withSideEffect("visited", new HashSet<>())
 
 ***
 
-## Earliest containing commit / origin
+## Earliest containing revision / origin
 
-1. Given a dir or a file find the oldest commit which contains it.
-2. Extension of (1) returning one (random) origin containing the commit returned by (1).
+1. Given a dir or a file find the oldest revision which contains it.
+```java
+g.withSideEffect("a", new HashSet<>())                         // define a set of visited vertices
+ .V(v)                                                         // start from CNT/DIR vertex
+ .repeat(__.in().dedup().where(P.without("a")).aggregate("a")) // recursively go to parent, ignoring visited vertices
+ .emit(__.hasLabel("REV"))                                     // collect all encountered REV vertices
+ .dedup()                                                      // remove duplicates
+ .order().by("author_timestamp", Order.asc).limit(1)           // sort by 'author_timestamp' and take first
+```
+
+2. Extension of (1) returning one (random) origin containing the revision returned by (1).
+```java
+ ...                                                           // same as (1) + additional visited set
+ .repeat(__.in().dedup().where(P.without("b")).aggregate("b")) // recursively go to parent, ignoring visited vertices
+ .until(__.hasLabel("ORI"))                                    // stop when origin is found
+```
 
 Variants:
 
-3. same as (1) but not considering commits older than a given threshold
-4. same as (1) but returning the N oldest commits
+3. same as (1) but not considering revisions older than a given threshold
+```java
+g.withSideEffect("a", new HashSet<>())
+ .V(v)
+ .repeat(__.in().dedup().where(P.without("a")).aggregate("a"))
+ .emit(__.hasLabel("REV")
+         .has("author_timestamp", P.lt(max))) // emit if 'author_timestamp' is before threshold
+ .dedup()
+```
 
-### Gremlin
-
-TBD
-
+4. same as (1) but returning the N oldest revisions
+```java
+ ...       // same as (1), but without limit(1) step
+ .limit(n) // return first n results instead of 1
+```
 ***
 
 ## Transitive closure (vault)
 
-1. Given a commit node, return the entire directory tree rooted at it, in a format isomorphic to `ls -lR` (i.e., list all complete paths together with all known associated properties: file names and permissions)
-2. Same as (1), but starting from a snapshot node and stopping listing at commit nodes. Format: `src -> dst`; for `snp -> *` edges also include the branch name. Note: this is the moral equivalent of a `git log`.
+1. Given a revision node, return the entire directory tree rooted at it, in a format isomorphic to `ls -lR` (i.e., list all complete paths together with all known associated properties: file names and permissions)
+```java
+g.V(root)                                              // start with revision or directory
+ .choose(__.hasLabel("REV"), __.out().hasLabel("DIR")) // if the start point is a revision, make one step to associated dir
+ .repeat(__.outE().inV())                              // recursively branch out (include edges)
+ .emit()                                               // emit every walked vertex
+ .path()                                               // get all entities walked until reaching this vertex
+ .map(__.unfold()
+        .<SwhProperties.DirEntryString[]>values("dir_entry_str") // map path elements to 'dir_entry_str' property (with filename converted from id to string)
+        .fold()
+ .flatMap(path -> {
+     List<SwhProperties.DirEntryString[]> pathDirs = path.get();
+     StringBuilder dir = new StringBuilder();
+     for (int i = 0; i < pathDirs.size() - 1; i++) {
+         dir.append(pathDirs.get(i)[0].filename) // parent path should not have duplicate edges
+            .append("/");
+     }
+     SwhProperties.DirEntryString[] last = pathDirs.get(pathDirs.size() - 1);
+     if (last.length == 1) {
+         var entry = last[0];
+         return List.of(String.format("%s%s [perms: %s]", dir, entry.filename, entry.permission))
+                    .iterator();
+     }
+     List<String> res = new ArrayList<>();
+     for (SwhProperties.DirEntryString entry : last) {
+         res.add(String.format("%s%s [perms: %s]", dir, entry.filename, entry.permission));
+     }
+     return res.iterator();
+ })
+```
 
+2. Same as (1), but starting from a snapshot node and stopping listing at revision nodes. Format: `src -> dst`; for `snp -> *` edges also include the branch name. Note: this is the moral equivalent of a `git log`.
+```java
+g.withSideEffect("e", new HashSet<>())
+ .V(snapshot)
+ .repeat(__.outE().where(P.without("e")).aggregate("e") // recursively branch out on new edges
+           .inV().hasLabel("REV", "REL"))               // take only revision and release vertices
+ .until(__.not(__.out().hasLabel("REV", "REL")))        // stop when a vertex has no revision or release child
+ .<Edge>cap("e")                                        // return the set of visited edges
+ .unfold()                                              // convert from collection to individual per edge traversers
+ .elementMap("filenames")                               // map edges to filenames array
+ .flatMap(edgeElementMapTraverser -> {                  // convert edge to all listed files
+     Map<Object, Object> edgeElementMap = edgeElementMapTraverser.get();
+     long outId = (long) ((Map<Object, Object>) edgeElementMap.get(Direction.OUT)).get(T.id);
+     long inId = (long) ((Map<Object, Object>) edgeElementMap.get(Direction.IN)).get(T.id);
+     String outLabel = (String) ((Map<Object, Object>) edgeElementMap.get(Direction.OUT)).get(T.label);
+
+     String edgeStr = String.format("(%s -> %s)", outId, inId);
+     if (outLabel.equals("SNP")) {
+         String[] branches = (String[]) edgeElementMap.get("filenames");
+         List<String> res = new ArrayList<>(branches.length);
+         for (String branch : branches) {
+             res.add(edgeStr + " " + branch);
+         }
+         return res.iterator();
+     }
+     return List.of(edgeStr).iterator();
+ })
+```
 ***
 
 ## Takedown notice support (unique contributions by a given origin)
