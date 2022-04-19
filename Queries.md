@@ -74,7 +74,8 @@ g.withSideEffect("a", new HashSet<>())
 ```java
 g.V(root)                                              // start with revision or directory
  .choose(__.hasLabel("REV"), __.out().hasLabel("DIR")) // if the start point is a revision, make one step to associated dir
- .repeat(__.outE().inV())                              // recursively branch out (include edges)
+ .repeat(__.outE()                                     // recursively branch out (include edges)
+           .inV().choose(__.hasLabel("REV"), __.out().hasLabel("DIR"))) // for submodules make one step to associated dir
  .emit()                                               // emit every walked vertex
  .path()                                               // get all entities walked until reaching this vertex
  .map(__.unfold()
