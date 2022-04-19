@@ -4,7 +4,10 @@ The queries serve practical use, should be expressed in Gremlin, and assessed in
 
 Gremlin-Java language variant is used in the queries.
 
+### Performance measurements
 The python3k dataset is used to run the queries and assess the performance. The graph contains 46 million vertices, and 1.2 billion edges.
+The queries are run on Granet. N random starting points are generated, and an average taken over the execution time.
+To account for cold/hot starts an average is taken over M iterations.
 
 ***
 
@@ -41,6 +44,10 @@ g.withSideEffect("a", new HashSet<>())                         // define a set o
  .dedup()                                                      // remove duplicates
  .order().by("author_timestamp", Order.asc).limit(1)           // sort by 'author_timestamp' and take first
 ```
+
+| Samples | Iters | Average | Max |
+| ------- | ----- | ------- | --- |
+| 1000    | 3     | 814ms   | 9s  |
 
 2. Extension of (1) returning one (random) origin containing the revision returned by (1).
 ```java
@@ -101,6 +108,9 @@ g.V(root)                                              // start with revision or
      return res.iterator();
  })
 ```
+| Samples | Iters | Average | Max |
+| ------- | ----- | ------- | --- |
+| 1000    | 3     | 851ms (0.05 ms/el)   | 12s (0.07 ms/el)  |
 
 2. Same as (1), but starting from a snapshot node and stopping listing at revision nodes. Format: `src -> dst`; for `snp -> *` edges also include the branch name. Note: this is the moral equivalent of a `git log`.
 ```java
@@ -131,6 +141,9 @@ g.withSideEffect("e", new HashSet<>())
      return List.of(edgeStr).iterator();
  })
 ```
+| Samples | Iters | Average | Max |
+| ------- | ----- | ------- | --- |
+| 1000    | 3     | 29ms (0.02 ms/el)   | 2s (0.01 ms/el)  |
 ***
 
 ## Takedown notice support (unique contributions by a given origin)
