@@ -106,10 +106,11 @@ g.V(root)                                              // start with revision or
 ```java
 g.withSideEffect("e", new HashSet<>())
  .V(snapshot)
- .repeat(__.outE().where(P.without("e")).aggregate("e") // recursively branch out on new edges
-           .inV().hasLabel("REV", "REL"))               // take only revision and release vertices
- .until(__.not(__.out().hasLabel("REV", "REL")))        // stop when a vertex has no revision or release child
- .<Edge>cap("e")                                        // return the set of visited edges
+ .repeat(__.outE().where(P.without("e"))                // recursively branch out on new edges, skipping visited ones
+           .where(__.inV().hasLabel("REV", "REL"))      // leave only revision and release vertices
+           .aggregate("e")                              // save matching edges
+           .inV().dedup()                               // branch out, avoiding duplicates
+ .<Edge>cap("e")                                        // return the set of matching edges
  .unfold()                                              // convert from collection to individual per edge traversers
  .elementMap("filenames")                               // map edges to filenames array
  .flatMap(edgeElementMapTraverser -> {                  // convert edge to all listed files
