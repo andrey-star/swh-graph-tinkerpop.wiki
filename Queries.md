@@ -150,6 +150,19 @@ g.withSideEffect("e", new HashSet<>())
 
 Given an origin, list all nodes that are not found in any other origin.
 
+```java
+g.withSideEffect("candidates", new HashSet<Vertex>())                             // will store vertices, reachable from starting origin
+ .withSideEffect("others", new HashSet<Vertex>())                                 // will store vertices, reachable from other origins
+ .withSideEffect("v", new HashSet<Vertex>())
+ .V(origin)                                                                       // start from the origin
+ .repeat(__.out().dedup().where(P.without("candidates")).aggregate("candidates")) // recursively branch out and collect the subtree in 'candidates'
+ .until(__.not(__.out())).dedup()                                                 // emit all leafs
+ .repeat(__.in().dedup().where(P.without("v")).aggregate("v"))                    // recursively branch up from leafs
+ .until(__.hasLabel("ORI")).dedup()                                               // emit all origins reachable from leafs
+ .filter(__.not(__.id().is(origin)))                                              // remove the starting origin
+ .repeat(__.out().dedup().where(P.without("others")).aggregate("others"))         // collect all vertices, reachable from other origins
+ .cap("candidates").<Vertex>unfold().where(P.without("others"))                   // return original subtree without vertices reachable from other origins
+```
 ***
 
 ## git blame
