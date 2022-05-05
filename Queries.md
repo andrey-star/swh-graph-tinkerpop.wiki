@@ -17,11 +17,9 @@ The [current API](https://docs.softwareheritage.org/devel/swh-graph/api.html) su
 Performs a graph traversal and returns the leaves of the subgraph rooted at the specified source node.
 
 ```java
-g.withSideEffect("visited", new HashSet<>())                  // define a set of visited vertices
- .V().not(__.in())                                            // find roots
- .repeat(__.out().dedup()                                     // recursively branch out
-           .where(P.without("visited")).aggregate("visited")) // filter out visited, save new ones
- .until(__.not(__.out()))                                     // stop at leaf
+g.V().not(__.in())         // find roots
+ .repeat(__.out().dedup()) // recursively branch out, filtering out visited vertices
+ .until(__.not(__.out()))  // stop at leaf
 ```
 
 ### Performance
@@ -37,32 +35,32 @@ g.withSideEffect("visited", new HashSet<>())                  // define a set of
 
 1. Given a dir or a file find the oldest revision which contains it.
 ```java
-g.withSideEffect("a", new HashSet<>())                         // define a set of visited vertices
- .V(v)                                                         // start from CNT/DIR vertex
- .repeat(__.in().dedup().where(P.without("a")).aggregate("a")) // recursively go to parent, ignoring visited vertices
- .emit(__.hasLabel("REV"))                                     // collect all encountered REV vertices
- .dedup()                                                      // remove duplicates
- .order().by("author_timestamp", Order.asc).limit(1)           // sort by 'author_timestamp' and take first
+g.V(v)                                               // start from CNT/DIR vertex
+ .repeat(__.in().dedup())                            // recursively go to parent, ignoring visited vertices
+ .emit(__.hasLabel("REV"))                           // collect all encountered REV vertices
+ .dedup()                                            // remove duplicates
+ .order().by("author_timestamp", Order.asc).limit(1) // sort by 'author_timestamp' and take first
 ```
 
 | Samples | Iters | Average | Max |
 | ------- | ----- | ------- | --- |
 | 1000    | 3     | 814ms   | 9s  |
 
+![ecr-plot](https://user-images.githubusercontent.com/35143083/166882395-906c8cf4-5b5f-4506-860e-5cc34d27edb2.png)
+
 2. Extension of (1) returning one (random) origin containing the revision returned by (1).
 ```java
- ...                                                           // same as (1) + additional visited set
- .repeat(__.in().dedup().where(P.without("b")).aggregate("b")) // recursively go to parent, ignoring visited vertices
- .until(__.hasLabel("ORI"))                                    // stop when origin is found
+ ...                        // same as (1) + additional visited set
+ .repeat(__.in().dedup())   // recursively go to parent, ignoring visited vertices
+ .until(__.hasLabel("ORI")) // stop when origin is found
 ```
 
 Variants:
 
 3. same as (1) but not considering revisions older than a given threshold
 ```java
-g.withSideEffect("a", new HashSet<>())
- .V(v)
- .repeat(__.in().dedup().where(P.without("a")).aggregate("a"))
+g.V(v)
+ .repeat(__.in().dedup())
  .emit(__.hasLabel("REV")
          .has("author_timestamp", P.lt(max))) // emit if 'author_timestamp' is before threshold
  .dedup()
@@ -112,6 +110,8 @@ g.V(root)                                              // start with revision or
 | ------- | ----- | ------- | --- |
 | 1000    | 3     | 851ms (0.05 ms/el)   | 12s (0.07 ms/el)  |
 
+![rec-paths-plot](https://user-images.githubusercontent.com/35143083/166882652-4309a370-a791-4a29-ac60-834b307a03d3.png)
+
 2. Same as (1), but starting from a snapshot node and stopping listing at revision nodes. Format: `src -> dst`; for `snp -> *` edges also include the branch name. Note: this is the moral equivalent of a `git log`.
 ```java
 g.withSideEffect("e", new HashSet<>())
@@ -144,12 +144,16 @@ g.withSideEffect("e", new HashSet<>())
 | Samples | Iters | Average | Max |
 | ------- | ----- | ------- | --- |
 | 1000    | 3     | 29ms (0.02 ms/el)   | 2s (0.01 ms/el)  |
+
+![snp-plot](https://user-images.githubusercontent.com/35143083/166882778-df57485d-bbba-4494-a9f2-df1dddab06c8.png)
+
 ***
 
 ## Takedown notice support (unique contributions by a given origin)
 
 Given an origin, list all nodes that are not found in any other origin.
 
+*slow*
 ```java
 g.withSideEffect("candidates", new HashSet<Vertex>())                             // will store vertices, reachable from starting origin
  .withSideEffect("others", new HashSet<Vertex>())                                 // will store vertices, reachable from other origins
